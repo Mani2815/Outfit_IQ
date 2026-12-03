@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import colorsys
 from io import BytesIO
+from time import perf_counter
 
+import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from outfitiq import hexcode, hue_name, hue_rgb, palette, report
+from outfitiq import hexcode, hue_name, hue_rgb, palette_diagnostics, report
 
 
 st.set_page_config(page_title="OutfitIQ", page_icon="🎨", layout="wide", initial_sidebar_state="expanded")
@@ -50,7 +52,9 @@ st.markdown("""
 
 def display_analysis(source: Image.Image, clusters: int) -> None:
     """Run the colour analysis and draw the explainable dashboard sections."""
-    centres, shares = palette(source, clusters)
+    started = perf_counter()
+    centres, shares, diagnostics = palette_diagnostics(source, clusters)
+    elapsed_ms = (perf_counter() - started) * 1000
     main = centres[0]
     hue = colorsys.rgb_to_hsv(*(main / 255))[0] * 360
     suggestions = [hue_rgb(hue + 180), hue_rgb(hue + 30), hue_rgb(hue + 120)]
@@ -66,6 +70,26 @@ def display_analysis(source: Image.Image, clusters: int) -> None:
             c = tuple(map(int, colour))
             st.markdown(f'<div class="palette-card"><div class="palette-colour" style="background:rgb{c};"></div>'
                         f'<b>{hexcode(colour)}</b><span style="float:right">{share:.1f}%</span></div><div style="height:.55rem"></div>', unsafe_allow_html=True)
+
+    st.markdown('<div class="section-label" style="margin-top:1.25rem">Palette coverage graph</div>', unsafe_allow_html=True)
+    chart_data = pd.DataFrame({"Colour": [hexcode(colour) for colour in centres], "Coverage (%)": shares.round(1)})
+    st.bar_chart(chart_data, x="Colour", y="Coverage (%)", horizontal=True, color="#23718A")
+
+    st.markdown('<div class="section-label" style="margin-top:1.25rem">Model diagnostics</div>', unsafe_allow_html=True)
+    metric_1, metric_2, metric_3, metric_4 = st.columns(4)
+    metric_1.metric("Model", "K-means")
+    metric_2.metric("Clusters (K)", clusters)
+    metric_3.metric("Analysis time", f"{elapsed_ms:.0f} ms")
+    metric_4.metric("Pixels sampled", f"{diagnostics['sampled_pixels']:,}")
+    with st.expander("How it works, technical details, and model performance"):
+        st.markdown("""
+1. **Prepare image:** the input is converted to RGB; near-white background pixels are filtered to reduce studio-background bias.
+2. **Cluster colours:** the unsupervised K-means model groups the remaining RGB pixels into *K* colour centres. A fixed random seed makes the example reproducible.
+3. **Rank palette:** groups are sorted by pixel coverage, then displayed as HEX colours and percentages in the graph above.
+4. **Recommend accents:** the leading RGB colour is converted to HSV hue. OutfitIQ calculates complementary (+180°), analogous (+30°), and triadic (+120°) accent hues.
+        """)
+        st.markdown(f"**Diagnostic quality indicators:** foreground pixels: {diagnostics['foreground_ratio']:.1f}% of the image; within-cluster mean squared error: {diagnostics['within_cluster_mse']:.0f}. Lower MSE means sampled colours are more compact around their cluster centres.")
+        st.info("K-means is an unsupervised colour-clustering model, not an image-classification model. Therefore it has no classification accuracy score; the displayed time, coverage, and within-cluster error are transparent diagnostics rather than a claimed accuracy percentage.")
 
     st.markdown('<div class="section-label" style="margin-top:1.5rem">Colour compatibility</div>', unsafe_allow_html=True)
     st.subheader("Try one of these accent directions")

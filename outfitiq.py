@@ -27,15 +27,28 @@ def kmeans(pixels, k, iterations=30):
         centres = new
     return centres, labels
 
-def palette(image, clusters):
-    pixels = np.asarray(image.convert("RGB")).reshape(-1,3)
+def palette_diagnostics(image, clusters):
+    """Extract palette and clustering diagnostics for transparent in-app reporting."""
+    all_pixels = np.asarray(image.convert("RGB")).reshape(-1,3)
     # Filter the near-white studio background so clothing colours dominate.
-    pixels = pixels[np.min(pixels, axis=1) < 235]
+    pixels = all_pixels[np.min(all_pixels, axis=1) < 235]
     if len(pixels) < clusters: raise ValueError("Too few non-background pixels for the requested clusters.")
     if len(pixels) > 20000: pixels = pixels[np.random.default_rng(42).choice(len(pixels), 20000, replace=False)]
     centres, labels = kmeans(pixels.astype(float), clusters)
     counts = np.bincount(labels, minlength=clusters); order = np.argsort(counts)[::-1]
-    return centres[order], counts[order] / counts.sum() * 100
+    assigned_centres = centres[labels]
+    within_cluster_mse = float(np.mean(np.sum((pixels - assigned_centres) ** 2, axis=1)))
+    diagnostics = {
+        "sampled_pixels": int(len(pixels)),
+        "foreground_ratio": float(len(pixels) / len(all_pixels) * 100),
+        "within_cluster_mse": within_cluster_mse,
+    }
+    return centres[order], counts[order] / counts.sum() * 100, diagnostics
+
+def palette(image, clusters):
+    """Return dominant RGB centres and coverage percentages for compatibility."""
+    centres, shares, _ = palette_diagnostics(image, clusters)
+    return centres, shares
 
 def get_font(size, bold=False):
     for p in (["/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"] if bold else ["/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]):
