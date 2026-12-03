@@ -22,19 +22,27 @@ st.markdown("""
     }
     [data-testid="stSidebar"] { background: #18263a; }
     [data-testid="stSidebar"] * { color: #f5f8fb; }
-    .hero { background: linear-gradient(118deg, #172a42, #2f617b); border-radius: 22px;
-            padding: 2rem 2.25rem; color: white; margin: .3rem 0 1.5rem; }
-    .hero h1 { color: white !important; margin: 0; font-size: 2.7rem; }
-    .hero p { color: #d8e7f0 !important; margin: .4rem 0 0; font-size: 1.1rem; }
+    [data-testid="stMainBlockContainer"] { padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1180px; }
+    .hero { background: linear-gradient(118deg, #172a42, #2f617b); border-radius: 20px;
+            padding: 1.35rem 1.75rem; color: white; margin: .15rem 0 1.15rem; }
+    .hero h1 { color: white !important; margin: 0; font-size: 2.25rem; line-height: 1.1; }
+    .hero p { color: #d8e7f0 !important; margin: .35rem 0 0; font-size: 1.03rem; max-width: 48rem; }
+    .hero-kicker { color: #9fd0df !important; letter-spacing: .09em; text-transform: uppercase; font-size: .72rem; font-weight: 800; margin-bottom: .35rem !important; }
     .section-label { color: #203852; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
                       font-size: .78rem; margin-bottom: .2rem; }
     .palette-card, .tip-card { background: white; color: #172a42 !important; border: 1px solid #dce5ed; border-radius: 14px;
                                 padding: 1rem 1.1rem; box-shadow: 0 2px 8px rgba(24, 38, 58, .06); }
+    .start-panel { background: rgba(255,255,255,.76); border: 1px solid #d8e4ed; border-radius: 16px;
+                   padding: 1.15rem 1.2rem .25rem; box-shadow: 0 4px 16px rgba(24,38,58,.05); }
+    .source-hint { color: #60758a !important; margin: -.1rem 0 .45rem; font-size: .94rem; }
+    .step-card { height: 100%; background: #fff; border: 1px solid #dce5ed; border-radius: 12px; padding: .85rem 1rem; }
+    .step-number { color: #23718a !important; font-size: .74rem; letter-spacing: .07em; font-weight: 800; text-transform: uppercase; }
+    .step-card b { display: block; margin: .16rem 0; }
     .palette-colour { height: 48px; border-radius: 9px; border: 1px solid rgba(0,0,0,.15); margin-bottom: .5rem; }
     .suggestion-card { min-height: 150px; box-sizing: border-box; border-radius: 14px; padding: 1rem; border: 1px solid rgba(0,0,0,.15);
                        box-shadow: 0 3px 8px rgba(24,38,58,.12); overflow-wrap: break-word; line-height: 1.45; }
     .suggestion-card span { display: inline-block; }
-    button[data-baseweb="tab"] { color: #203852 !important; font-weight: 700; }
+    button[data-baseweb="tab"] { color: #203852 !important; font-weight: 700; padding: .5rem 1rem; }
     [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzone"] {
         background: #ffffff !important; border: 1.5px dashed #6e9aab !important; border-radius: 12px !important;
     }
@@ -81,6 +89,35 @@ def display_analysis(source: Image.Image, clusters: int) -> None:
     metric_2.metric("Clusters (K)", clusters)
     metric_3.metric("Analysis time", f"{elapsed_ms:.0f} ms")
     metric_4.metric("Pixels sampled", f"{diagnostics['sampled_pixels']:,}")
+
+    st.markdown('<div class="section-label" style="margin-top:1.25rem">Model performance visualizations</div>', unsafe_allow_html=True)
+    st.caption("Live diagnostic profile for this image. K-means is unsupervised, so these charts report clustering quality and runtime rather than a classification-accuracy score.")
+    profile_ks = sorted({2, clusters, 4, 6, 8})
+    profile_rows = []
+    for profile_k in profile_ks:
+        profile_started = perf_counter()
+        _, _, profile_diagnostics = palette_diagnostics(source, profile_k)
+        profile_rows.append({
+            "K (colours)": profile_k,
+            "Within-cluster MSE": round(profile_diagnostics["within_cluster_mse"], 1),
+            "Runtime (ms)": round((perf_counter() - profile_started) * 1000, 1),
+        })
+    profile = pd.DataFrame(profile_rows).set_index("K (colours)")
+    quality_col, runtime_col, coverage_col = st.columns(3, gap="medium")
+    with quality_col:
+        st.markdown("**Clustering quality**")
+        st.line_chart(profile[["Within-cluster MSE"]], color="#23718A", height=220)
+        st.caption("Lower MSE = tighter colour groups.")
+    with runtime_col:
+        st.markdown("**Processing time**")
+        st.bar_chart(profile[["Runtime (ms)"]], color="#4F84A0", height=220)
+        st.caption("Measured on the current image and device.")
+    with coverage_col:
+        st.markdown("**Image coverage**")
+        coverage = pd.DataFrame({"Share (%)": [diagnostics["foreground_ratio"], 100 - diagnostics["foreground_ratio"]]}, index=["Clothing / foreground", "Filtered background"])
+        st.bar_chart(coverage, color="#7BAF9E", height=220)
+        st.caption("Shows how much of the image informed the palette.")
+
     with st.expander("How it works, technical details, and model performance"):
         st.markdown("""
 1. **Prepare image:** the input is converted to RGB; near-white background pixels are filtered to reduce studio-background bias.
@@ -111,8 +148,22 @@ def display_analysis(source: Image.Image, clusters: int) -> None:
     st.download_button("Download analysis report (PNG)", buffer.getvalue(), "outfitiq_analysis.png", "image/png", use_container_width=True)
 
 
-st.markdown('<div class="hero"><h1>OutfitIQ</h1><p>Turn an outfit image into an explainable colour story and confident accent ideas.</p></div>', unsafe_allow_html=True)
+def remember_image_source(widget_key: str) -> None:
+    """Keep a camera or upload image available after Streamlit reruns the page."""
+    image_file = st.session_state.get(widget_key)
+    if image_file is not None:
+        st.session_state["analysis_source_bytes"] = image_file.getvalue()
+
+
+st.markdown('''<div class="hero">
+    <p class="hero-kicker">Explainable colour analysis</p>
+    <h1>OutfitIQ</h1>
+    <p>Upload an outfit image and get a clear dominant palette, coverage graph, and colour-theory accent ideas.</p>
+</div>''', unsafe_allow_html=True)
 with st.sidebar:
+    st.header("OutfitIQ")
+    page = st.radio("Navigate", ["Analyse outfit", "About project"], label_visibility="collapsed")
+    st.divider()
     st.header("Analysis settings")
     clusters = st.slider("Dominant colours (K)", min_value=2, max_value=8, value=4,
                          help="How many representative colour groups should OutfitIQ find?")
@@ -120,32 +171,77 @@ with st.sidebar:
     st.markdown("**For clearer results**")
     st.caption("Use even lighting, a focused garment, and a simple light background.")
 
-upload_tab, camera_tab = st.tabs(["Upload an image", "Use live camera"])
 source_file = None
-with upload_tab:
-    st.write("Choose a JPG or PNG from your device.")
-    source_file = st.file_uploader("Clothing image", type=["jpg", "jpeg", "png"], label_visibility="collapsed")
-with camera_tab:
-    st.write("Take a clear photo of the outfit. Your browser may ask permission to use the camera.")
-    camera_file = st.camera_input("Capture outfit image")
-    if camera_file is not None:
-        source_file = camera_file
+if page == "Analyse outfit":
+    st.markdown('<div class="start-panel"><div class="section-label">Start an analysis</div><h3 style="margin:.1rem 0 .15rem">Choose an image source</h3><p class="source-hint">Use one focused outfit image. Upload a saved photo or capture one with your camera.</p></div>', unsafe_allow_html=True)
+    camera_tab, upload_tab = st.tabs(["📷  Use live camera", "⇧  Upload a photo"])
+    with camera_tab:
+        st.caption("Take a clear photo of the outfit. Your browser may ask permission to use the camera.")
+        st.camera_input("Capture outfit image", key="camera_capture", on_change=remember_image_source,
+                        args=("camera_capture",))
+    with upload_tab:
+        st.file_uploader("⇧  Upload a JPG or PNG", type=["jpg", "jpeg", "png"], key="photo_upload",
+                         on_change=remember_image_source, args=("photo_upload",))
+    saved_source = st.session_state.get("analysis_source_bytes")
+    if saved_source is not None:
+        source_file = BytesIO(saved_source)
 
-st.divider()
-st.markdown('<div class="section-label">About the model</div>', unsafe_allow_html=True)
-st.subheader("How OutfitIQ works")
-flow_1, flow_2, flow_3 = st.columns(3, gap="medium")
-with flow_1:
-    st.markdown('<div class="palette-card"><b>1. Prepare</b><br>Converts the image to RGB and filters near-white background pixels.</div>', unsafe_allow_html=True)
-with flow_2:
-    st.markdown('<div class="palette-card"><b>2. Cluster</b><br>K-means groups similar garment pixels into K representative colours.</div>', unsafe_allow_html=True)
-with flow_3:
-    st.markdown('<div class="palette-card"><b>3. Explain</b><br>Coverage, HEX values, and colour-wheel accents turn clusters into useful suggestions.</div>', unsafe_allow_html=True)
-st.caption("Model: deterministic, unsupervised K-means colour clustering. After analysis, the app shows a coverage graph, processing time, sampled-pixel count, and within-cluster MSE. These are diagnostic indicators, not a classification-accuracy score.")
+if page == "About project":
+    st.markdown('<div class="section-label">Project guide</div>', unsafe_allow_html=True)
+    st.subheader("What is OutfitIQ?")
+    st.write("OutfitIQ is an explainable computer-vision application that analyses a clothing image, identifies its dominant colours, and recommends compatible accent colours. It makes each recommendation understandable by showing the detected palette, colour coverage, HEX codes, and the colour-theory relationship behind the suggestion.")
 
-if source_file is None:
-    st.info("Choose **Upload an image** or **Use live camera** to begin. The included input_outfit.png is available for a quick demo.")
-else:
+    st.subheader("How it works")
+    flow_1, flow_2, flow_3 = st.columns(3, gap="medium")
+    with flow_1:
+        st.markdown('<div class="palette-card"><b>1. Prepare image</b><br>Converts the image to RGB and filters near-white background pixels.</div>', unsafe_allow_html=True)
+    with flow_2:
+        st.markdown('<div class="palette-card"><b>2. Cluster colours</b><br>K-means groups similar garment pixels into K representative colours.</div>', unsafe_allow_html=True)
+    with flow_3:
+        st.markdown('<div class="palette-card"><b>3. Explain results</b><br>Coverage, HEX values, and colour-wheel accents turn clusters into useful suggestions.</div>', unsafe_allow_html=True)
+
+    with st.expander("Technical details and model performance", expanded=True):
+        st.markdown("""
+        - **Model:** deterministic, unsupervised K-means colour clustering.
+        - **Image processing:** Pillow converts uploaded JPG/PNG images to RGB; NumPy represents the image as pixel data.
+        - **Background handling:** near-white pixels are filtered so a plain studio background does not dominate the palette.
+        - **Colour theory:** the leading hue generates complementary (+180°), analogous (+30°), and triadic (+120°) accents.
+        - **Diagnostics after analysis:** palette coverage graph, analysis time, number of sampled pixels, foreground ratio, and within-cluster mean squared error (MSE).
+        """)
+        st.info("K-means is not an image-classification model, so it has no classification-accuracy score. Lower within-cluster MSE indicates sampled colours are more compact around their colour centres.")
+
+    detail_left, detail_right = st.columns(2, gap="large")
+    with detail_left:
+        st.subheader("Input requirements")
+        st.markdown("""
+        - Use a JPG or PNG image.
+        - Keep clothing large and clearly visible in the frame.
+        - Prefer even lighting, visible colours, and a simple light background.
+        - Avoid strong filters, heavy shadows, multiple people, or busy backgrounds.
+        """)
+    with detail_right:
+        st.subheader("What the app produces")
+        st.markdown("""
+        - Dominant palette with HEX values and pixel coverage.
+        - Bar graph of detected colour coverage.
+        - Complementary, analogous, and triadic accent options.
+        - A downloadable PNG analysis report with an explanation.
+        """)
+
+    st.subheader("Project scope and included files")
+    st.write("The prototype analyses visible colour distribution; it does not identify garments, fabric type, body shape, skin tone, or personal style. The project folder includes `app.py` (Streamlit UI), `outfitiq.py` (K-means analysis), `requirements.txt`, a README, and example input/output images.")
+
+if page == "Analyse outfit" and source_file is None:
+    st.markdown('<div class="section-label" style="margin-top:1.3rem">For the best result</div>', unsafe_allow_html=True)
+    tip_1, tip_2, tip_3 = st.columns(3, gap="medium")
+    with tip_1:
+        st.markdown('<div class="step-card"><span class="step-number">01 · frame</span><b>Focus on the outfit</b><span>Keep the clothing large and easy to see.</span></div>', unsafe_allow_html=True)
+    with tip_2:
+        st.markdown('<div class="step-card"><span class="step-number">02 · light</span><b>Use even lighting</b><span>Natural or balanced light reveals true colours.</span></div>', unsafe_allow_html=True)
+    with tip_3:
+        st.markdown('<div class="step-card"><span class="step-number">03 · background</span><b>Keep it simple</b><span>A plain background reduces unwanted colours.</span></div>', unsafe_allow_html=True)
+    st.caption("Quick demo: upload the included `input_outfit.png` file from the project folder.")
+elif page == "Analyse outfit":
     try:
         display_analysis(Image.open(source_file).convert("RGB"), clusters)
     except Exception as exc:
