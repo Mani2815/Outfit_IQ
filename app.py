@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from outfitiq import hexcode, hue_name, hue_rgb, palette_diagnostics, report
+from outfitiq import cluster_feature_map, hexcode, hue_name, hue_rgb, palette_diagnostics, report
 
 
 st.set_page_config(page_title="OutfitIQ", page_icon="🎨", layout="wide", initial_sidebar_state="expanded")
@@ -68,10 +68,16 @@ def display_analysis(source: Image.Image, clusters: int) -> None:
     suggestions = [hue_rgb(hue + 180), hue_rgb(hue + 30), hue_rgb(hue + 120)]
 
     st.markdown('<div class="section-label">Your analysis</div>', unsafe_allow_html=True)
-    image_col, palette_col = st.columns([1.08, 1], gap="large")
+    image_col, palette_col = st.columns([1.25, 1], gap="large")
     with image_col:
-        st.subheader("Your outfit")
-        st.image(source, width="stretch")
+        original_col, preview_col = st.columns(2, gap="small")
+        with original_col:
+            st.subheader("Your outfit")
+            st.image(source, width="stretch")
+        with preview_col:
+            st.subheader("K-means feature map")
+            st.image(cluster_feature_map(source, centres), width="stretch")
+            st.caption("Each retained RGB pixel is replaced by its assigned learned colour centre. The neutral area is filtered background.")
     with palette_col:
         st.subheader("Detected palette")
         for colour, share in zip(centres, shares):

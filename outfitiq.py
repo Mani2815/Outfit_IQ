@@ -45,6 +45,27 @@ def palette_diagnostics(image, clusters):
     }
     return centres[order], counts[order] / counts.sum() * 100, diagnostics
 
+def foreground_preview(image):
+    """Create an explainable preview of pixels retained for colour clustering."""
+    pixels = np.asarray(image.convert("RGB")).copy()
+    foreground = np.min(pixels, axis=2) < 235
+    pixels[~foreground] = np.array([238, 243, 247], dtype=np.uint8)
+    return Image.fromarray(pixels)
+
+def cluster_feature_map(image, centres):
+    """Visualise the K-means features by colouring each pixel with its assigned centre."""
+    pixels = np.asarray(image.convert("RGB"))
+    flat_pixels = pixels.reshape(-1, 3).astype(float)
+    foreground_mask = np.min(flat_pixels, axis=1) < 235
+    feature_positions = np.flatnonzero(foreground_mask)
+    quantised = np.full_like(flat_pixels, [238, 243, 247])
+    for start in range(0, len(feature_positions), 100_000):
+        positions = feature_positions[start:start + 100_000]
+        distances = ((flat_pixels[positions, None] - centres[None, :]) ** 2).sum(2)
+        labels = np.argmin(distances, axis=1)
+        quantised[positions] = centres[labels]
+    return Image.fromarray(np.clip(quantised, 0, 255).astype(np.uint8).reshape(pixels.shape))
+
 def palette(image, clusters):
     """Return dominant RGB centres and coverage percentages for compatibility."""
     centres, shares, _ = palette_diagnostics(image, clusters)
