@@ -131,6 +131,18 @@ with camera_tab:
     if camera_file is not None:
         source_file = camera_file
 
+st.divider()
+st.markdown('<div class="section-label">About the model</div>', unsafe_allow_html=True)
+st.subheader("How OutfitIQ works")
+flow_1, flow_2, flow_3 = st.columns(3, gap="medium")
+with flow_1:
+    st.markdown('<div class="palette-card"><b>1. Prepare</b><br>Converts the image to RGB and filters near-white background pixels.</div>', unsafe_allow_html=True)
+with flow_2:
+    st.markdown('<div class="palette-card"><b>2. Cluster</b><br>K-means groups similar garment pixels into K representative colours.</div>', unsafe_allow_html=True)
+with flow_3:
+    st.markdown('<div class="palette-card"><b>3. Explain</b><br>Coverage, HEX values, and colour-wheel accents turn clusters into useful suggestions.</div>', unsafe_allow_html=True)
+st.caption("Model: deterministic, unsupervised K-means colour clustering. After analysis, the app shows a coverage graph, processing time, sampled-pixel count, and within-cluster MSE. These are diagnostic indicators, not a classification-accuracy score.")
+
 if source_file is None:
     st.info("Choose **Upload an image** or **Use live camera** to begin. The included input_outfit.png is available for a quick demo.")
 else:
